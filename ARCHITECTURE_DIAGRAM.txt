@@ -1,0 +1,221 @@
+╔════════════════════════════════════════════════════════════════════════════╗
+║                  SYSTEM ARCHITECTURE DIAGRAM                              ║
+║            Activity Logging & Fine Management System                      ║
+╚════════════════════════════════════════════════════════════════════════════╝
+
+┌──────────────────────────────────────────────────────────────────────────┐
+│                           USER INTERFACE                                  │
+├──────────────────────────────────────────────────────────────────────────┤
+│                                                                            │
+│  Admin Dashboard                                                           │
+│  ├─ /admin/fines               ← List semua denda                         │
+│  ├─ /admin/fines/{id}         ← Detail & form pembayaran denda           │
+│  ├─ /admin/borrowings         ← Sudah ada (integrated)                   │
+│  └─ /auth/login               ← Sudah ada (dengan logging)               │
+│                                                                            │
+│  Views Created:                                                            │
+│  ├─ admin/fines_index.blade.php                                           │
+│  └─ admin/fines_show.blade.php                                            │
+│                                                                            │
+└──────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────┐
+│                         CONTROLLERS LAYER                                 │
+├──────────────────────────────────────────────────────────────────────────┤
+│                                                                            │
+│  AuthController                                                            │
+│  ├─ login()    ├─→ ActivityLog::log('LOGIN', ...)                        │
+│  └─ logout()   └─→ ActivityLog::log('LOGOUT', ...)                       │
+│                                                                            │
+│  BorrowingController (Admin)                                               │
+│  ├─ store()    ├─→ ActivityLog::log('BORROWING_CREATED', ...)            │
+│  ├─ update()   ├─→ ActivityLog::log('BORROWING_RETURNED', ...)           │
+│  │             ├─→ Fine::createOrUpdateFine()                            │
+│  └─ destroy()  └─→ ActivityLog::log('BORROWING_DELETED', ...)            │
+│                                                                            │
+│  FineController (NEW)                                                      │
+│  ├─ index()        ← List fines                                           │
+│  ├─ show()         ← Detail + form pembayaran                             │
+│  ├─ markAsPaid()   ← PATCH untuk bayar + logging                         │
+│  └─ destroy()      ← DELETE denda + logging                              │
+│                                                                            │
+└──────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────┐
+│                          MODELS LAYER                                     │
+├──────────────────────────────────────────────────────────────────────────┤
+│                                                                            │
+│  User                                                                      │
+│  ├─ borrowings()  ← HasMany Borrowing                                    │
+│  └─ fines()       ← HasMany Fine (NEW)                                    │
+│                                                                            │
+│  ActivityLog (NEW)                                                        │
+│  ├─ user()        ← BelongsTo User                                        │
+│  └─ static log()  ← Helper method untuk log activity                      │
+│                                                                            │
+│  Borrowing                                                                 │
+│  ├─ user()        ← BelongsTo User                                        │
+│  ├─ book()        ← BelongsTo Book                                        │
+│  └─ fines()       ← HasMany Fine (NEW)                                    │
+│                                                                            │
+│  Fine (NEW)                                                                │
+│  ├─ borrowing()   ← BelongsTo Borrowing                                   │
+│  ├─ user()        ← BelongsTo User                                        │
+│  ├─ static calculateFine()      ← Hitung denda                            │
+│  ├─ static createOrUpdateFine() ← Buat/update denda                       │
+│  ├─ static getPendingFines()    ← Query denda pending                     │
+│  ├─ static getTotalUnpaidFines()← Total denda unpaid                      │
+│  └─ markAsPaid()  ← Tandai lunas + log                                   │
+│                                                                            │
+│  Book (sudah ada)                                                          │
+│  └─ borrowings()  ← HasMany Borrowing                                    │
+│                                                                            │
+└──────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────┐
+│                       DATABASE LAYER                                      │
+├──────────────────────────────────────────────────────────────────────────┤
+│                                                                            │
+│  ┌─────────────────────────────────────────────────────────────────┐     │
+│  │ USERS (existing)                                                │     │
+│  ├──────────────────────────────────────────────────────────────────┤     │
+│  │ id | name | username | email | role | is_active | ...         │     │
+│  └──────────────────────────────────────────────────────────────────┘     │
+│         │                                  │                              │
+│         ├──→ Has Many Borrowings           └──→ Has Many Fines (NEW)     │
+│         │                                                                 │
+│  ┌──────────────────────────────────────────────────────────────────┐     │
+│  │ BORROWINGS (existing, enhanced)                                 │     │
+│  ├──────────────────────────────────────────────────────────────────┤     │
+│  │ id | code | user_id | book_id | borrowed_at | due_date |        │     │
+│  │ returned_at | status | notes | return_notes | timestamps |      │     │
+│  └──────────────────────────────────────────────────────────────────┘     │
+│         │                                                                 │
+│         └──→ Has Many Fines (NEW)                                         │
+│                                                                            │
+│  ┌────────────────────────────────────────────────────────────────────┐   │
+│  │ FINES (NEW)                                                        │   │
+│  ├────────────────────────────────────────────────────────────────────┤   │
+│  │ id | borrowing_id | user_id | days_late | amount_per_day |        │   │
+│  │ total_amount | is_paid | paid_at | payment_method | notes |       │   │
+│  │ timestamps | indexes: (user_id, is_paid), (borrowing_id)          │   │
+│  └────────────────────────────────────────────────────────────────────┘   │
+│                                                                            │
+│  ┌────────────────────────────────────────────────────────────────────┐   │
+│  │ ACTIVITY_LOGS (NEW)                                                │   │
+│  ├────────────────────────────────────────────────────────────────────┤   │
+│  │ id | user_id | activity | description | model_type | model_id |   │   │
+│  │ old_values | new_values | ip_address | user_agent | timestamps |   │   │
+│  │ indexes: (user_id, created_at), (activity, created_at)           │   │
+│  └────────────────────────────────────────────────────────────────────┘   │
+│                                                                            │
+│  ┌─────────────────────────────────────────────────────────────────┐     │
+│  │ BOOKS (existing)                                                │     │
+│  └─────────────────────────────────────────────────────────────────┘     │
+│                                                                            │
+└──────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────┐
+│                        DATA FLOW DIAGRAM                                  │
+├──────────────────────────────────────────────────────────────────────────┤
+│                                                                            │
+│  SCENARIO 1: USER LOGIN                                                   │
+│  ─────────────────────────────────────────────────────────────────────   │
+│                                                                            │
+│   1. User submit login form                                              │
+│      ↓                                                                    │
+│   2. AuthController::login() validates credentials                       │
+│      ↓                                                                    │
+│   3. auth()->attempt() succeeds                                          │
+│      ↓                                                                    │
+│   4. ActivityLog::log('LOGIN', ...) creates record                       │
+│      ↓                                                                    │
+│   5. activity_logs table: INSERT (user_id, activity, ip_address, ...)   │
+│      ↓                                                                    │
+│   6. Redirect to dashboard with success message                          │
+│                                                                            │
+│  ─────────────────────────────────────────────────────────────────────   │
+│                                                                            │
+│  SCENARIO 2: RETURN BOOK LATE + FINE CALCULATION                         │
+│  ─────────────────────────────────────────────────────────────────────   │
+│                                                                            │
+│   1. Admin edit peminjaman: status "dipinjam" → "dikembalikan"          │
+│      ↓                                                                    │
+│   2. BorrowingController::update() validates                            │
+│      ↓                                                                    │
+│   3. Check returned_at > due_date (YES = late)                          │
+│      ↓                                                                    │
+│   4. Fine::createOrUpdateFine($borrowing) executes                       │
+│      ├─→ Calculate days_late = returned_at - due_date                    │
+│      ├─→ Calculate total = days_late * 5000                             │
+│      └─→ CREATE fines record                                             │
+│      ↓                                                                    │
+│   5. ActivityLog::log('BORROWING_RETURNED', ...) creates record          │
+│      ↓                                                                    │
+│   6. Both tables updated:                                                │
+│      ├─→ borrowings: UPDATE status = 'dikembalikan'                      │
+│      ├─→ fines: INSERT (borrowing_id, user_id, days_late, ...)         │
+│      └─→ activity_logs: INSERT (activity, description, ...)             │
+│      ↓                                                                    │
+│   7. Redirect with success message                                       │
+│                                                                            │
+│  ─────────────────────────────────────────────────────────────────────   │
+│                                                                            │
+│  SCENARIO 3: ADMIN PAY FINE                                              │
+│  ─────────────────────────────────────────────────────────────────────   │
+│                                                                            │
+│   1. Admin visit /admin/fines                                            │
+│      ↓                                                                    │
+│   2. FineController::index() queries Fine::where('is_paid', false)       │
+│      ↓                                                                    │
+│   3. Admin click detail, select payment method                           │
+│      ↓                                                                    │
+│   4. FineController::markAsPaid() handles request                        │
+│      ↓                                                                    │
+│   5. Fine::update(is_paid=true, paid_at=now(), method=...)              │
+│      ↓                                                                    │
+│   6. ActivityLog::log('FINE_PAID', ...) creates record                   │
+│      ↓                                                                    │
+│   7. Both tables updated:                                                │
+│      ├─→ fines: UPDATE is_paid=true, paid_at, payment_method            │
+│      └─→ activity_logs: INSERT (activity='FINE_PAID', ...)              │
+│      ↓                                                                    │
+│   8. Redirect to list with success message                               │
+│                                                                            │
+└──────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────┐
+│                       TECHNOLOGY STACK                                    │
+├──────────────────────────────────────────────────────────────────────────┤
+│                                                                            │
+│  Framework:   Laravel 13 (PHP 8.3+)                                      │
+│  Database:    SQLite (or MySQL/PostgreSQL)                               │
+│  Frontend:    Blade Templates                                            │
+│  ORM:         Eloquent                                                   │
+│  Routing:     Laravel Routes                                             │
+│  Migrations:  Laravel Migrations                                         │
+│                                                                            │
+└──────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────┐
+│                      RELATIONSHIPS SUMMARY                               │
+├──────────────────────────────────────────────────────────────────────────┤
+│                                                                            │
+│  User          1 ──→ * Borrowing                                         │
+│  User          1 ──→ * Fine                                              │
+│  User          1 ──→ * ActivityLog                                       │
+│                                                                            │
+│  Book          1 ──→ * Borrowing                                         │
+│                                                                            │
+│  Borrowing     1 ──→ * Fine                                              │
+│                                                                            │
+│  Fine          * ──→ 1 Borrowing                                         │
+│  Fine          * ──→ 1 User                                              │
+│                                                                            │
+│  ActivityLog   * ──→ 1 User                                              │
+│                                                                            │
+└──────────────────────────────────────────────────────────────────────────┘
+
+═════════════════════════════════════════════════════════════════════════════
+                    END OF ARCHITECTURE DIAGRAM
+═════════════════════════════════════════════════════════════════════════════
